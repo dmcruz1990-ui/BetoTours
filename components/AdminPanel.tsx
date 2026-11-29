@@ -959,6 +959,8 @@ const guiaWA = (r: Reservation) => {
     `• Restaurantes y recomendaciones 🍽️\n\n` +
     `¡Guárdala y cualquier cosa nos escribes! Te esperamos ✨`;
 };
+// Teléfono válido = al menos 7 dígitos (un "0" o vacío no cuenta)
+const telOk = (s?: string | null) => (s || '').replace(/\D/g, '').length >= 7;
 const waLink = (phone: string | null, text: string) => {
   const p = (phone || '').replace(/\D/g, '');
   if (!p) return '';
@@ -986,7 +988,7 @@ const generarReporteHuespedes = (res: Reservation[], periodo: string) => {
     <td>${fullDate(r.check_out)}</td>
     <td style="text-align:center">${r.nights || nightsBetween(r.check_in, r.check_out).length}</td>
     <td style="text-align:center">${r.guests || 1}</td>
-    <td>${r.guest_phone || ''}</td>
+    <td>${telOk(r.guest_phone) ? r.guest_phone : ''}</td>
     <td></td>
   </tr>`).join('');
   const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Registro de Huéspedes ${periodo}</title>
@@ -1096,7 +1098,7 @@ const generarPDF = (r: Reservation) => {
     <h2>Datos del huésped</h2>
     <table>
       <tr><td class="l">Nombre</td><td>${r.guest_name}</td></tr>
-      ${r.guest_phone ? `<tr><td class="l">Teléfono</td><td>${r.guest_phone}</td></tr>` : ''}
+      ${telOk(r.guest_phone) ? `<tr><td class="l">Teléfono</td><td>${r.guest_phone}</td></tr>` : ''}
       ${r.guest_email ? `<tr><td class="l">Correo</td><td>${r.guest_email}</td></tr>` : ''}
     </table>
     <h2>Detalles de la estadía</h2>
@@ -1118,7 +1120,7 @@ const generarPDF = (r: Reservation) => {
 };
 
 const GuestRow: React.FC<{ r: Reservation; onClick?: () => void }> = ({ r, onClick }) => {
-  const phone = (r.guest_phone || '').replace(/\D/g, '');
+  const phone = telOk(r.guest_phone) ? (r.guest_phone || '').replace(/\D/g, '') : '';
   const meta = STATUS_META[r.status];
   return (
     <div onClick={onClick} className={`flex items-center justify-between gap-3 py-3 border-b border-gray-50 last:border-0 ${onClick ? 'cursor-pointer hover:bg-gray-50 -mx-2 px-2 rounded-lg' : ''}`}>
@@ -1141,7 +1143,7 @@ const GuestRow: React.FC<{ r: Reservation; onClick?: () => void }> = ({ r, onCli
 // Ficha de detalle de una reserva (solo lectura + acciones rápidas)
 const ReservationDetail: React.FC<{ r: Reservation; onEdit?: () => void; onClose: () => void; onChanged: () => void; }> = ({ r, onEdit, onClose, onChanged }) => {
   const [busy, setBusy] = useState(false);
-  const phone = (r.guest_phone || '').replace(/\D/g, '');
+  const phone = telOk(r.guest_phone) ? (r.guest_phone || '').replace(/\D/g, '') : '';
   const meta = STATUS_META[r.status];
   const setStatus = async (status: ReservationStatus) => { setBusy(true); await supabase.from('reservations').update({ status }).eq('id', r.id); setBusy(false); onChanged(); };
   // Al confirmar, ofrecer enviar la guía de bienvenida por WhatsApp.
@@ -1179,7 +1181,7 @@ const ReservationDetail: React.FC<{ r: Reservation; onEdit?: () => void; onClose
             <Row icon="fa-calendar-day" label="Llegada" value={fullDate(r.check_in)} />
             <Row icon="fa-calendar-xmark" label="Salida" value={fullDate(r.check_out)} />
             <Row icon="fa-moon" label="Noches" value={`${r.nights || ''} noche${(r.nights || 0) === 1 ? '' : 's'} · ${r.guests || 1} huésped${(r.guests || 1) === 1 ? '' : 'es'}`} />
-            {r.guest_phone && <Row icon="fa-phone" label="Teléfono" value={r.guest_phone} />}
+            {telOk(r.guest_phone) && <Row icon="fa-phone" label="Teléfono" value={r.guest_phone} />}
             {r.guest_email && <Row icon="fa-envelope" label="Correo" value={r.guest_email} />}
             <Row icon="fa-tag" label="Origen" value={SOURCE_LABEL[r.source] || r.source} />
             {(r.total || 0) > 0 && <Row icon="fa-sack-dollar" label="Valor" value={money(r.total)} />}
@@ -2063,7 +2065,7 @@ const ReservationsManager: React.FC = () => {
         <div className="space-y-3">
           {shown.map(r => {
             const meta = STATUS_META[r.status];
-            const phone = (r.guest_phone || '').replace(/\D/g, '');
+            const phone = telOk(r.guest_phone) ? (r.guest_phone || '').replace(/\D/g, '') : '';
             return (
               <div key={r.id} className={`relative bg-white rounded-2xl border shadow-sm p-4 flex flex-col md:flex-row md:items-center gap-4 transition ${r.id === newId ? 'border-green-400 ring-2 ring-green-300' : 'border-gray-100'}`}>
                 {r.id === newId && <span className="absolute -mt-7 ml-1 text-[10px] font-black text-green-600">● NUEVA</span>}
@@ -2080,7 +2082,7 @@ const ReservationsManager: React.FC = () => {
                     <i className="fa-solid fa-calendar mr-1"></i>{fmtDate(r.check_in)} → {fmtDate(r.check_out)}
                     {r.nights ? <span className="text-gray-400"> ({r.nights} noche{r.nights > 1 ? 's' : ''})</span> : null}
                     <span className="mx-2 text-gray-300">·</span><i className="fa-solid fa-user mr-1"></i>{r.guests || 1}
-                    {r.guest_phone && <><span className="mx-2 text-gray-300">·</span><i className="fa-solid fa-phone mr-1"></i>{r.guest_phone}</>}
+                    {telOk(r.guest_phone) && <><span className="mx-2 text-gray-300">·</span><i className="fa-solid fa-phone mr-1"></i>{r.guest_phone}</>}
                   </p>
                   {r.note && <p className="text-xs text-gray-400 mt-1 italic">"{r.note}"</p>}
                 </div>

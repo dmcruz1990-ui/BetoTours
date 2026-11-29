@@ -103,7 +103,8 @@ async function notificarReserva(res: Reserva) {
   const apto = res.room_name || `Apartamento ${res.room_id}`;
   const nombre = esc(res.guest_name);
   const primerNombre = esc((res.guest_name || '').split(' ')[0]);
-  const tel = (res.guest_phone || '').replace(/\D/g, '');
+  const telDig = (res.guest_phone || '').replace(/\D/g, '');
+  const tel = telDig.length >= 7 ? telDig : ''; // un "0" o basura cuenta como sin teléfono
   const waCliente = `https://wa.me/${WHATSAPP}?text=${encodeURIComponent(`Hola Torre de Prado 👋 Soy ${res.guest_name}, solicité el ${apto} del ${res.check_in} al ${res.check_out}.`)}`;
 
   // Ayenda (o cualquier reserva ya confirmada) → "Reserva confirmada". Web → "Recibimos tu solicitud".
