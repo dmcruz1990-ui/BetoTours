@@ -228,7 +228,7 @@ const RE_FECHA = /(\d{4})-(\d{2})-(\d{2})|(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})|
 function aISO(m) {
   if (m[1]) return m[1] + '-' + m[2] + '-' + m[3];
   if (m[4]) return m[6] + '-' + ('0' + m[5]).slice(-2) + '-' + ('0' + m[4]).slice(-2);
-  const mes = MESES[m[8].slice(0, 3).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')];
+  const mes = MESES[m[8].slice(0, 3).toLowerCase()];
   return mes ? m[9] + '-' + mes + '-' + ('0' + m[7]).slice(-2) : '';
 }
 function fechaTras(texto, etiquetas) {
