@@ -680,6 +680,38 @@ const buscarConflicto = async (roomId?: string, checkIn?: string, checkOut?: str
 const mensajeConflicto = (roomId: string, c: Reservation) =>
   `⛔ ${roomById(roomId)?.name || roomId} ya tiene una reserva confirmada del ${fullDate(c.check_in)} al ${fullDate(c.check_out)} (${c.guest_name}). Cambia las fechas o elige otro apartamento para no hacer overbooking.`;
 
+// ============ GUARDAR CAMBIOS DE FORMA SEGURA (compartido) ============
+// Antes, si la base de datos rechazaba el cambio en silencio (sesión vencida o sin permiso),
+// la pantalla decía "guardado" pero no se guardaba nada. Ahora se verifica siempre.
+const errorAmigable = (e: any): string => {
+  const m = `${e?.code || ''} ${e?.message || ''}`.toLowerCase();
+  if (m.includes('42501') || m.includes('row-level security') || m.includes('permission')) return 'No tienes permiso para guardar este cambio. Cierra sesión y vuelve a entrar.';
+  if (m.includes('jwt') || m.includes('expired')) return 'Tu sesión venció. Cierra sesión y vuelve a entrar.';
+  if (m.includes('fetch') || m.includes('network')) return 'Sin conexión. Revisa el internet e intenta de nuevo.';
+  if (m.includes('duplicate')) return 'Ya existe una reserva con ese mismo número de referencia.';
+  if (m.includes('not-null') || m.includes('null value')) return 'Falta un dato obligatorio (apartamento, nombre o fechas).';
+  return e?.message || 'Error desconocido al guardar.';
+};
+const NO_GUARDO = 'No se guardó el cambio: la reserva ya no existe o tu sesión no tiene permiso. Recarga la página y vuelve a intentar.';
+const actualizarReserva = async (id: string, cambios: Partial<Reservation>): Promise<string | null> => {
+  const { data, error } = await supabase.from('reservations').update(cambios).eq('id', id).select('id');
+  if (error) return errorAmigable(error);
+  return data && data.length ? null : NO_GUARDO;
+};
+const borrarReserva = async (id: string): Promise<string | null> => {
+  const { data, error } = await supabase.from('reservations').delete().eq('id', id).select('id');
+  if (error) return errorAmigable(error);
+  return data && data.length ? null : NO_GUARDO;
+};
+// Cambiar estado. Al CONFIRMAR también se revisa el anti-overbooking (antes el botón ✓ se lo saltaba).
+const cambiarEstado = async (r: Reservation, status: ReservationStatus): Promise<string | null> => {
+  if (status === 'confirmed') {
+    const c = await buscarConflicto(r.room_id, r.check_in, r.check_out, r.id);
+    if (c) return mensajeConflicto(r.room_id, c);
+  }
+  return actualizarReserva(r.id, { status });
+};
+
 // ============ FORMULARIO DE RESERVA (compartido) ============
 const ReservationForm: React.FC<{ initial: Partial<Reservation>; quick?: boolean; onSaved: () => void; onCancel: () => void; }> = ({ initial, quick, onSaved, onCancel }) => {
   const [f, setF] = useState<Partial<Reservation>>(initial);
@@ -757,6 +789,7 @@ const ReservationForm: React.FC<{ initial: Partial<Reservation>; quick?: boolean
   const save = async () => {
     if (!f.guest_name?.trim()) { setErr('Escribe el nombre del huésped.'); return; }
     if (!f.check_in || !f.check_out || f.check_out <= f.check_in) { setErr('Las fechas no son válidas (la salida debe ser después de la entrada).'); return; }
+    if (!roomById(f.room_id || '')) { setErr('Elige el apartamento de la lista.'); return; }
     setSaving(true); setErr('');
     // Anti-overbooking: no permitir cruce con una reserva confirmada del mismo apartamento.
     const conflicto = await buscarConflicto(f.room_id, f.check_in, f.check_out, f.id);
@@ -771,11 +804,14 @@ const ReservationForm: React.FC<{ initial: Partial<Reservation>; quick?: boolean
       doc_type: f.doc_type || null, doc_number: f.doc_number || null, nationality: f.nationality || null,
       image_url: f.image_url || null,
     };
-    const { error } = f.id
-      ? await supabase.from('reservations').update(payload).eq('id', f.id)
-      : await supabase.from('reservations').insert(payload);
+    let fallo: string | null = null;
+    if (f.id) fallo = await actualizarReserva(f.id, payload);
+    else {
+      const { error } = await supabase.from('reservations').insert(payload);
+      if (error) fallo = isMissingTable(error) ? MISSING_TABLE_MSG : errorAmigable(error);
+    }
     setSaving(false);
-    if (error) { setErr(isMissingTable(error) ? MISSING_TABLE_MSG : error.message); return; }
+    if (fallo) { setErr(fallo); return; }
     onSaved();
   };
 
@@ -819,7 +855,8 @@ const ReservationForm: React.FC<{ initial: Partial<Reservation>; quick?: boolean
 
       <div className="grid sm:grid-cols-2 gap-4">
         <label className="text-sm font-bold text-gray-600">Habitación
-          <select value={f.room_id} onChange={e => set('room_id', e.target.value)} className={inp + ' mt-1 font-normal'}>
+          <select value={roomById(f.room_id || '') ? f.room_id : ''} onChange={e => set('room_id', e.target.value)} className={inp + ' mt-1 font-normal' + (roomById(f.room_id || '') ? '' : ' border-amber-400 bg-amber-50')}>
+            {!roomById(f.room_id || '') && <option value="">⚠️ Elige el apartamento{f.room_name ? ` (llegó: ${f.room_name})` : ''}</option>}
             {ROOMS.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
           </select>
         </label>
@@ -827,10 +864,11 @@ const ReservationForm: React.FC<{ initial: Partial<Reservation>; quick?: boolean
           <input type="number" min={1} max={12} value={f.guests || 1} onChange={e => set('guests', Number(e.target.value))} className={inp + ' mt-1 font-normal'} />
         </label>
         <label className="text-sm font-bold text-gray-600">Entrada (check-in)
-          <input type="date" value={f.check_in} onChange={e => set('check_in', e.target.value)} className={inp + ' mt-1 font-normal'} />
+          <input type="date" value={f.check_in} onChange={e => { const v = e.target.value; setF(p => ({ ...p, check_in: v, check_out: v && (!p.check_out || p.check_out <= v) ? addDaysStr(v, 1) : p.check_out })); }} className={inp + ' mt-1 font-normal'} />
         </label>
         <label className="text-sm font-bold text-gray-600">Salida (check-out)
-          <input type="date" value={f.check_out} onChange={e => set('check_out', e.target.value)} className={inp + ' mt-1 font-normal'} />
+          <input type="date" value={f.check_out} min={f.check_in ? addDaysStr(f.check_in, 1) : undefined} onChange={e => set('check_out', e.target.value)} className={inp + ' mt-1 font-normal'} />
+          {f.check_in && f.check_out && f.check_out > f.check_in && <span className="block text-xs text-gray-400 font-normal mt-1">{nightsBetween(f.check_in, f.check_out).length} noche(s)</span>}
         </label>
         <label className="text-sm font-bold text-gray-600 sm:col-span-2">Nombre del huésped
           <input value={f.guest_name} onChange={e => set('guest_name', e.target.value)} placeholder="Ej: Juan Pérez" className={inp + ' mt-1 font-normal'} />
@@ -871,6 +909,7 @@ const ReservationForm: React.FC<{ initial: Partial<Reservation>; quick?: boolean
             <option value="whatsapp">WhatsApp</option>
             <option value="ayenda">Ayenda</option>
             <option value="externo">Externo</option>
+            {f.source && !['manual', 'web', 'whatsapp', 'ayenda', 'externo'].includes(f.source) && <option value={f.source}>{SOURCE_LABELS[f.source] || f.source}</option>}
           </select>
         </label>
         <label className="text-sm font-bold text-gray-600 sm:col-span-2">Valor / Precio total (opcional)
@@ -882,9 +921,10 @@ const ReservationForm: React.FC<{ initial: Partial<Reservation>; quick?: boolean
           <textarea value={f.note || ''} onChange={e => set('note', e.target.value)} rows={2} className={inp + ' mt-1 font-normal resize-y'} />
         </label>
       </div>
+      {err && <p className="text-red-500 text-sm mt-5 bg-red-50 border border-red-100 rounded-lg p-3">{err}</p>}
       <div className="flex gap-3 pt-5">
         <button onClick={save} disabled={saving} className="px-6 py-3 bg-green-600 text-white rounded-xl font-bold hover:bg-green-700 disabled:opacity-50">
-          {saving ? 'Guardando...' : 'Guardar reserva'}
+          {saving ? 'Guardando...' : f.id ? 'Guardar cambios' : 'Guardar reserva'}
         </button>
         <button onClick={onCancel} className="px-6 py-3 bg-gray-100 rounded-xl font-bold text-gray-700 hover:bg-gray-200">Cancelar</button>
       </div>
@@ -1145,16 +1185,28 @@ const ReservationDetail: React.FC<{ r: Reservation; onEdit?: () => void; onClose
   const [busy, setBusy] = useState(false);
   const phone = telOk(r.guest_phone) ? (r.guest_phone || '').replace(/\D/g, '') : '';
   const meta = STATUS_META[r.status];
-  const setStatus = async (status: ReservationStatus) => { setBusy(true); await supabase.from('reservations').update({ status }).eq('id', r.id); setBusy(false); onChanged(); };
+  const [errMsg, setErrMsg] = useState('');
+  const setStatus = async (status: ReservationStatus) => {
+    if (status === 'cancelled' && !confirm(`¿Cancelar la reserva de ${r.guest_name}?`)) return;
+    setBusy(true); setErrMsg(''); const fallo = await cambiarEstado(r, status); setBusy(false);
+    if (fallo) { setErrMsg(fallo); return; }
+    onChanged();
+  };
   // Al confirmar, ofrecer enviar la guía de bienvenida por WhatsApp.
   const confirmar = async () => {
-    setBusy(true); await supabase.from('reservations').update({ status: 'confirmed' }).eq('id', r.id); setBusy(false);
+    setBusy(true); setErrMsg(''); const fallo = await cambiarEstado(r, 'confirmed'); setBusy(false);
+    if (fallo) { setErrMsg(fallo); return; }
     if (phone && confirm('Reserva confirmada ✅\n¿Enviar la guía de bienvenida por WhatsApp ahora?')) {
       window.open(waLink(r.guest_phone, guiaWA(r)), '_blank');
     }
     onChanged();
   };
-  const remove = async () => { if (!confirm(`¿Borrar la reserva de ${r.guest_name}?`)) return; setBusy(true); await supabase.from('reservations').delete().eq('id', r.id); setBusy(false); onChanged(); };
+  const remove = async () => {
+    if (!confirm(`¿Borrar la reserva de ${r.guest_name}? Esto no se puede deshacer.`)) return;
+    setBusy(true); setErrMsg(''); const fallo = await borrarReserva(r.id); setBusy(false);
+    if (fallo) { setErrMsg(fallo); return; }
+    onChanged();
+  };
   const Row: React.FC<{ icon: string; label: string; value: React.ReactNode }> = ({ icon, label, value }) => (
     <div className="flex items-start gap-3 py-2 border-b border-gray-50 last:border-0">
       <i className={`fa-solid ${icon} text-gray-400 w-4 text-center mt-0.5`}></i>
@@ -1195,12 +1247,13 @@ const ReservationDetail: React.FC<{ r: Reservation; onEdit?: () => void; onClose
             </a>
           )}
 
+          {errMsg && <p className="text-red-600 text-sm mt-4 bg-red-50 border border-red-200 rounded-xl p-3">{errMsg}</p>}
           <div className="flex flex-wrap gap-2 mt-5">
             {phone && <a href={waLink(r.guest_phone, confirmacionWA(r))} target="_blank" rel="noopener noreferrer" className="px-4 py-2.5 bg-green-600 text-white rounded-xl font-bold text-sm hover:bg-green-700"><i className="fa-brands fa-whatsapp mr-1.5"></i>Enviar confirmación</a>}
             {phone && <a href={waLink(r.guest_phone, guiaWA(r))} target="_blank" rel="noopener noreferrer" className={`px-4 py-2.5 rounded-xl font-bold text-sm ${r.status === 'confirmed' ? 'bg-teal-600 text-white hover:bg-teal-700' : 'bg-teal-50 text-teal-700 hover:bg-teal-100'}`}><i className="fa-solid fa-book-open mr-1.5"></i>Enviar guía</a>}
             <button onClick={() => generarPDF(r)} className="px-4 py-2.5 bg-blue-600 text-white rounded-xl font-bold text-sm hover:bg-blue-700"><i className="fa-solid fa-file-pdf mr-1.5"></i>PDF</button>
             {phone && <a href={waLink(r.guest_phone, `¡Hola ${r.guest_name.split(' ')[0]}! 😊 Para agilizar tu check-in, por favor completa tu registro de huésped en este enlace (es rápido y obligatorio por ley):\n\nhttps://betotours.com/registro.html?rid=${r.id}&n=${encodeURIComponent(r.guest_name)}\n\nCada persona de tu grupo hace su propio registro. Si no llegan todos al tiempo, no hay problema: los que falten pueden registrarse después con el mismo enlace. 🙌\n\n¡Gracias! Aparta Suites Torre de Prado · Beto Tours`)} target="_blank" rel="noopener noreferrer" className="px-4 py-2.5 bg-indigo-600 text-white rounded-xl font-bold text-sm hover:bg-indigo-700"><i className="fa-solid fa-id-card mr-1.5"></i>Registro</a>}
-            {(r.source === 'manual' || r.source === 'web') && r.status !== 'confirmed' && <button disabled={busy} onClick={confirmar} className="px-4 py-2.5 bg-green-50 text-green-700 rounded-xl font-bold text-sm hover:bg-green-100 disabled:opacity-50"><i className="fa-solid fa-check mr-1.5"></i>Confirmar</button>}
+            {r.status === 'pending' && <button disabled={busy} onClick={confirmar} className="px-4 py-2.5 bg-green-50 text-green-700 rounded-xl font-bold text-sm hover:bg-green-100 disabled:opacity-50"><i className="fa-solid fa-check mr-1.5"></i>Confirmar</button>}
             {r.status !== 'cancelled' && <button disabled={busy} onClick={() => setStatus('cancelled')} className="px-4 py-2.5 bg-amber-50 text-amber-700 rounded-xl font-bold text-sm hover:bg-amber-100 disabled:opacity-50"><i className="fa-solid fa-ban mr-1.5"></i>Cancelar</button>}
             {onEdit && <button onClick={onEdit} className="px-4 py-2.5 bg-gray-100 text-gray-700 rounded-xl font-bold text-sm hover:bg-gray-200"><i className="fa-solid fa-pen mr-1.5"></i>Editar</button>}
             <button disabled={busy} onClick={remove} className="px-4 py-2.5 bg-red-50 text-red-500 rounded-xl font-bold text-sm hover:bg-red-100 disabled:opacity-50"><i className="fa-solid fa-trash"></i></button>
@@ -1216,6 +1269,7 @@ const Dashboard: React.FC<{ onGoImport: () => void }> = ({ onGoImport }) => {
   const [loading, setLoading] = useState(true);
   const [missing, setMissing] = useState(false);
   const [detail, setDetail] = useState<Reservation | null>(null);
+  const [editing, setEditing] = useState<Partial<Reservation> | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -1233,6 +1287,7 @@ const Dashboard: React.FC<{ onGoImport: () => void }> = ({ onGoImport }) => {
   }, []);
 
   if (loading) return <div className="text-center py-16 text-gray-400"><i className="fa-solid fa-spinner fa-spin text-2xl"></i></div>;
+  if (editing) return <ReservationForm initial={editing} onSaved={() => { setEditing(null); load(); }} onCancel={() => setEditing(null)} />;
 
   const today = todayStr();
   const monthPrefix = today.slice(0, 7);
@@ -1327,7 +1382,7 @@ const Dashboard: React.FC<{ onGoImport: () => void }> = ({ onGoImport }) => {
         </div>
       )}
 
-      {detail && <ReservationDetail r={detail} onClose={() => setDetail(null)} onChanged={() => { setDetail(null); load(); }} />}
+      {detail && <ReservationDetail r={detail} onEdit={() => { setEditing(detail); setDetail(null); }} onClose={() => setDetail(null)} onChanged={() => { setDetail(null); load(); }} />}
     </div>
   );
 };
@@ -1989,12 +2044,15 @@ const ReservationsManager: React.FC = () => {
   }, [newId]);
 
   const setStatus = async (r: Reservation, status: ReservationStatus) => {
-    await supabase.from('reservations').update({ status }).eq('id', r.id);
+    if (status === 'cancelled' && !confirm(`¿Cancelar la reserva de ${r.guest_name}?`)) return;
+    const fallo = await cambiarEstado(r, status);
+    if (fallo) { alert(fallo); return; }
     setItems(prev => prev.map(i => i.id === r.id ? { ...i, status } : i));
   };
   const remove = async (r: Reservation) => {
-    if (!confirm(`¿Borrar la reserva de ${r.guest_name}?`)) return;
-    await supabase.from('reservations').delete().eq('id', r.id);
+    if (!confirm(`¿Borrar la reserva de ${r.guest_name}? Esto no se puede deshacer.`)) return;
+    const fallo = await borrarReserva(r.id);
+    if (fallo) { alert(fallo); return; }
     setItems(prev => prev.filter(i => i.id !== r.id));
   };
 
@@ -2091,14 +2149,17 @@ const ReservationsManager: React.FC = () => {
                     <a href={waLink(r.guest_phone, confirmacionWA(r))} target="_blank" rel="noopener noreferrer" title="Enviar confirmación por WhatsApp"
                       className="px-3 py-2 bg-green-50 text-green-600 rounded-lg hover:bg-green-100 text-sm font-bold"><i className="fa-brands fa-whatsapp"></i></a>
                   )}
-                  {(r.source === 'manual' || r.source === 'web') && r.status !== 'confirmed' && (
-                    <button onClick={() => setStatus(r, 'confirmed')} className="px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm font-bold" title="Confirmar"><i className="fa-solid fa-check"></i></button>
+                  {r.status === 'pending' && (
+                    <button onClick={() => setStatus(r, 'confirmed')} className="px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm font-bold" title="Confirmar"><i className="fa-solid fa-check"></i><span className="hidden sm:inline ml-1.5">Confirmar</span></button>
+                  )}
+                  {r.status === 'cancelled' && (
+                    <button onClick={() => setStatus(r, 'pending')} className="px-3 py-2 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 text-sm font-bold" title="Reactivar"><i className="fa-solid fa-rotate-left"></i><span className="hidden sm:inline ml-1.5">Reactivar</span></button>
                   )}
                   {r.status !== 'cancelled' && (
-                    <button onClick={() => setStatus(r, 'cancelled')} className="px-3 py-2 bg-amber-50 text-amber-600 rounded-lg hover:bg-amber-100 text-sm font-bold" title="Cancelar"><i className="fa-solid fa-ban"></i></button>
+                    <button onClick={() => setStatus(r, 'cancelled')} className="px-3 py-2 bg-amber-50 text-amber-600 rounded-lg hover:bg-amber-100 text-sm font-bold" title="Cancelar"><i className="fa-solid fa-ban"></i><span className="hidden sm:inline ml-1.5">Cancelar</span></button>
                   )}
-                  <button onClick={() => setEditing(r)} className="px-3 py-2 bg-gray-100 text-gray-600 rounded-lg hover:bg-gray-200 text-sm font-bold" title="Editar"><i className="fa-solid fa-pen"></i></button>
-                  <button onClick={() => remove(r)} className="px-3 py-2 bg-red-50 text-red-500 rounded-lg hover:bg-red-100 text-sm font-bold" title="Borrar"><i className="fa-solid fa-trash"></i></button>
+                  <button onClick={() => setEditing(r)} className="px-3 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 text-sm font-bold" title="Editar"><i className="fa-solid fa-pen"></i><span className="hidden sm:inline ml-1.5">Editar</span></button>
+                  <button onClick={() => remove(r)} className="px-3 py-2 bg-red-50 text-red-500 rounded-lg hover:bg-red-100 text-sm font-bold" title="Borrar"><i className="fa-solid fa-trash"></i><span className="hidden sm:inline ml-1.5">Borrar</span></button>
                 </div>
               </div>
             );
