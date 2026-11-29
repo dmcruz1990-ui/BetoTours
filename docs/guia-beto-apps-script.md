@@ -118,8 +118,11 @@ function enviarASupabase(data) {
 const TELEFONOS_HOTEL = ['3006054141', '3332482626', '3043359788'];
 
 function normalizarTel(s) {
-  const tieneMas = /^\s*\(?\+/.test(String(s));
-  const digitos = String(s).replace(/\D/g, '');
+  // Ayenda pone el fijo vacío como "0" antes del celular: "0, 314..." / "0 - 314..."
+  s = String(s).replace(/^\s*0\s*[-\/,;|]+\s*/, '');
+  const tieneMas = /^\s*\(?\+/.test(s);
+  let digitos = s.replace(/\D/g, '');
+  if (digitos.length === 11 && digitos.startsWith('03')) digitos = digitos.slice(1);
   if (digitos.length < 7 || digitos.length > 15) return null;
   if (TELEFONOS_HOTEL.includes(digitos.slice(-10))) return null;
   return (tieneMas ? '+' : '') + digitos;
@@ -151,12 +154,28 @@ function completarDatos(data, msg) {
   Object.keys(data).forEach(k => { if (data[k] === null || data[k] === undefined || data[k] === '') delete data[k]; });
   return data;
 }
+
+// PRUEBA: Ejecutar ▶ probarTelefono y mirar el "Registro de ejecución".
+// Muestra, para los últimos correos de la etiqueta, qué teléfono detecta el robot.
+function probarTelefono() {
+  const label = GmailApp.getUserLabelByName('Reservas');
+  if (!label) { Logger.log('No existe la etiqueta "Reservas"'); return; }
+  label.getThreads(0, 5).forEach(th => {
+    const msg = th.getMessages().pop();
+    const lineas = (msg.getPlainBody() || '').split('\n')
+      .filter(l => /tel|cel|m[oó]vil|whats|phone|contacto/i.test(l)).slice(0, 5);
+    Logger.log('📧 ' + msg.getSubject());
+    Logger.log('   Líneas con teléfono: ' + JSON.stringify(lineas));
+    Logger.log('   Teléfono detectado: ' + (telefonoDe(msg) || 'NINGUNO'));
+  });
+}
 ```
 
 ---
 
-## 🔧 Parche: el teléfono del cliente no llega (para el robot que YA tienes)
-Síntoma: en el panel y en el correo de aviso la reserva de Ayenda sale **sin teléfono**.
+## 🔧 Parche: el teléfono del cliente no llega o llega en "0" (para el robot que YA tienes)
+Síntoma: en el panel y en el correo de aviso la reserva de Ayenda sale **sin teléfono o con "0"**.
+Ayenda escribe `Teléfonos: 0, 3001234567` (fijo vacío + celular) y el robot viejo se quedaba con el `0`.
 Causas que corrige: (1) el teléfono venía como `Celular:`, con `(+57)` o solo en el HTML del
 correo; (2) cuando llegan dos correos de la misma reserva, el segundo borraba el teléfono.
 
@@ -166,7 +185,10 @@ correo; (2) cuando llegan dos correos de la misma reserva, el segundo borraba el
    `enviarASupabase(completarDatos(data, msg))`. (Si en tu código el correo no se llama `msg`,
    usa el nombre que tenga, el mismo que se le pasa a `parseEmailAyenda(...)`.)
 4. 💾 Guardar. No hay que tocar el activador.
-5. Para recuperar el teléfono de reservas que ya entraron sin él: en Gmail marca esos correos de
+5. **Comprobar:** arriba, en el selector de función, elige **`probarTelefono`** → **▶ Ejecutar** → abajo
+   sale el *Registro de ejecución* con el teléfono que detecta en los últimos correos. Si dice
+   `NINGUNO`, toma captura de las "Líneas con teléfono" y envíala.
+6. Para recuperar el teléfono de reservas que ya entraron sin él: en Gmail marca esos correos de
    Ayenda como **no leídos**; en la próxima vuelta el robot los vuelve a leer y completa el teléfono
    (no se duplican reservas ni se reenvían correos).
 
@@ -176,8 +198,11 @@ correo; (2) cuando llegan dos correos de la misma reserva, el segundo borraba el
 const TELEFONOS_HOTEL = ['3006054141', '3332482626', '3043359788'];
 
 function normalizarTel(s) {
-  const tieneMas = /^\s*\(?\+/.test(String(s));
-  const digitos = String(s).replace(/\D/g, '');
+  // Ayenda pone el fijo vacío como "0" antes del celular: "0, 314..." / "0 - 314..."
+  s = String(s).replace(/^\s*0\s*[-\/,;|]+\s*/, '');
+  const tieneMas = /^\s*\(?\+/.test(s);
+  let digitos = s.replace(/\D/g, '');
+  if (digitos.length === 11 && digitos.startsWith('03')) digitos = digitos.slice(1);
   if (digitos.length < 7 || digitos.length > 15) return null;
   if (TELEFONOS_HOTEL.includes(digitos.slice(-10))) return null;
   return (tieneMas ? '+' : '') + digitos;
@@ -208,6 +233,21 @@ function completarDatos(data, msg) {
   data.guest_phone = tel || telefonoDe(msg);
   Object.keys(data).forEach(k => { if (data[k] === null || data[k] === undefined || data[k] === '') delete data[k]; });
   return data;
+}
+
+// PRUEBA: Ejecutar ▶ probarTelefono y mirar el "Registro de ejecución".
+// Muestra, para los últimos correos de la etiqueta, qué teléfono detecta el robot.
+function probarTelefono() {
+  const label = GmailApp.getUserLabelByName('Reservas');
+  if (!label) { Logger.log('No existe la etiqueta "Reservas"'); return; }
+  label.getThreads(0, 5).forEach(th => {
+    const msg = th.getMessages().pop();
+    const lineas = (msg.getPlainBody() || '').split('\n')
+      .filter(l => /tel|cel|m[oó]vil|whats|phone|contacto/i.test(l)).slice(0, 5);
+    Logger.log('📧 ' + msg.getSubject());
+    Logger.log('   Líneas con teléfono: ' + JSON.stringify(lineas));
+    Logger.log('   Teléfono detectado: ' + (telefonoDe(msg) || 'NINGUNO'));
+  });
 }
 ```
 
