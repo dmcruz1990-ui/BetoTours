@@ -71,7 +71,7 @@ function procesarReservas() {
     thread.getMessages().forEach(msg => {
       if (!msg.isUnread()) return;
       const data = parseEmailAyenda(msg);
-      if (data) enviarASupabase(completarDatos(data, msg));
+      if (data) enviarASupabase(completarDatos(data));
       msg.markRead();
     });
   });
@@ -147,10 +147,27 @@ function telefonoDe(msg) {
 
 // Completa el teléfono si falta y quita los campos vacíos, para que un segundo
 // correo de la misma reserva NO borre el teléfono que ya estaba guardado.
+// Se usa así: enviarASupabase(completarDatos(data))  ← no necesita el correo:
+// lo busca solo en Gmail por el número de reserva. NUNCA detiene el robot.
 function completarDatos(data, msg) {
   if (!data) return data;
-  const tel = data.guest_phone ? normalizarTel(data.guest_phone) : null;
-  data.guest_phone = tel || telefonoDe(msg);
+  let tel = null;
+  try {
+    tel = data.guest_phone ? normalizarTel(data.guest_phone) : null;
+    if (!tel) {
+      if (!msg) {
+        const ref = String(data.external_ref || data.note || '').replace(/\D/g, '');
+        if (ref.length >= 5) {
+          const hilos = GmailApp.search('"' + ref + '"', 0, 1);
+          if (hilos.length) msg = hilos[0].getMessages().pop();
+        }
+      }
+      if (msg) tel = telefonoDe(msg);
+    }
+  } catch (e) {
+    Logger.log('completarDatos (no detiene el robot): ' + e);
+  }
+  data.guest_phone = tel;
   Object.keys(data).forEach(k => { if (data[k] === null || data[k] === undefined || data[k] === '') delete data[k]; });
   return data;
 }
@@ -181,9 +198,11 @@ correo; (2) cuando llegan dos correos de la misma reserva, el segundo borraba el
 
 1. **script.google.com** → abre el proyecto del robot.
 2. Baja hasta el **final** del código y pega el bloque de abajo.
-3. Usa **Buscar (Ctrl+F)** y busca `enviarASupabase(data)`. Cada vez que aparezca, cámbialo por
-   `enviarASupabase(completarDatos(data, msg))`. (Si en tu código el correo no se llama `msg`,
-   usa el nombre que tenga, el mismo que se le pasa a `parseEmailAyenda(...)`.)
+3. Usa **Buscar (Ctrl+F)** y busca `enviarASupabase(`. Cada vez que aparezca
+   `enviarASupabase(data)` cámbialo por `enviarASupabase(completarDatos(data))`.
+   ⚠️ Si antes pusiste `completarDatos(data, msg)`, quita el `, msg`: si en tu robot el correo no
+   se llama `msg`, esa línea detiene el robot y **no entra ninguna reserva nueva**.
+   `completarDatos` busca el correo solo por el número de reserva y nunca detiene el robot.
 4. 💾 Guardar. No hay que tocar el activador.
 5. **Comprobar:** arriba, en el selector de función, elige **`probarTelefono`** → **▶ Ejecutar** → abajo
    sale el *Registro de ejecución* con el teléfono que detecta en los últimos correos. Si dice
@@ -227,10 +246,27 @@ function telefonoDe(msg) {
 
 // Completa el teléfono si falta y quita los campos vacíos, para que un segundo
 // correo de la misma reserva NO borre el teléfono que ya estaba guardado.
+// Se usa así: enviarASupabase(completarDatos(data))  ← no necesita el correo:
+// lo busca solo en Gmail por el número de reserva. NUNCA detiene el robot.
 function completarDatos(data, msg) {
   if (!data) return data;
-  const tel = data.guest_phone ? normalizarTel(data.guest_phone) : null;
-  data.guest_phone = tel || telefonoDe(msg);
+  let tel = null;
+  try {
+    tel = data.guest_phone ? normalizarTel(data.guest_phone) : null;
+    if (!tel) {
+      if (!msg) {
+        const ref = String(data.external_ref || data.note || '').replace(/\D/g, '');
+        if (ref.length >= 5) {
+          const hilos = GmailApp.search('"' + ref + '"', 0, 1);
+          if (hilos.length) msg = hilos[0].getMessages().pop();
+        }
+      }
+      if (msg) tel = telefonoDe(msg);
+    }
+  } catch (e) {
+    Logger.log('completarDatos (no detiene el robot): ' + e);
+  }
+  data.guest_phone = tel;
   Object.keys(data).forEach(k => { if (data[k] === null || data[k] === undefined || data[k] === '') delete data[k]; });
   return data;
 }
