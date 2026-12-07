@@ -93,6 +93,7 @@
  *   procesarReservas  → pasa las reservas al calendario (la usa el activador)
  *   probarRobot       → muestra qué leería de los últimos correos, sin guardar
  *   reiniciarMemoria  → si corrió con una clave mala: hace que revise todo otra vez
+ *   verTelefonos      → muestra cómo viene el teléfono en los últimos correos
  *
  * v2: ya NO depende de que el correo esté "sin leer". Revisa los correos de
  * Ayenda de las últimas 3 semanas (con la etiqueta o sin ella) y recuerda
@@ -224,6 +225,18 @@ function probarRobot() {
     const r = leerCorreo(msg);
     Logger.log('📧 ' + msg.getSubject());
     Logger.log(r ? '   ' + (r.cancelada ? 'CANCELACIÓN ' : '') + JSON.stringify(r.datos) : '   (no es un correo de reserva)');
+  });
+}
+
+// Muestra las líneas de los últimos correos que tienen pinta de teléfono
+// (para ajustar el robot si Ayenda cambia el formato). No guarda nada.
+function verTelefonos() {
+  GmailApp.search(BUSQUEDA, 0, 3).forEach(function (th) {
+    const m = th.getMessages().pop();
+    const t = (m.getPlainBody() || '') + '\n' + htmlATexto(m.getBody());
+    Logger.log('📧 ' + m.getSubject() + '  →  detectado: ' + (telefonoDe(t) || 'NINGUNO'));
+    t.split('\n').filter(function (l) { return /tel|cel|m[oó]vil|whats|phone|contacto|\d[\d\s-]{6,}/i.test(l); })
+      .slice(0, 12).forEach(function (l) { Logger.log('     ' + l.trim().slice(0, 150)); });
   });
 }
 
