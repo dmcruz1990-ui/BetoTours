@@ -248,6 +248,10 @@ export default async (req: Request) => {
     if (rec.status === 'cancelled') return json(200, { ok: true, ignorado: 'reserva cancelada' });
     if (!rec.guest_name || !rec.check_in || !rec.check_out) return json(200, { ok: true, ignorado: 'registro incompleto' });
     if (/^bloquead/i.test(rec.guest_name)) return json(200, { ok: true, ignorado: 'bloqueo de fechas' });
+    // Reservas que el robot recupera tarde (estuvo caído): al calendario sí, pero sin correos atrasados.
+    if (/recuperad/i.test(rec.note || '')) return json(200, { ok: true, ignorado: 'reserva recuperada por el robot (no se reenvían correos atrasados)' });
+    const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+    if (rec.check_out && rec.check_out < hoy) return json(200, { ok: true, ignorado: 'la estadía ya terminó' });
     return json(200, { ok: true, via: 'webhook', ...(await notificarReserva(rec)) });
   }
 
