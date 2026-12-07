@@ -63,12 +63,17 @@
 > Si ya tenías un robot: **borra todo** y pega este.
 >
 > **Después de pegar (en este orden):**
-> 1. En la línea `SUPABASE_KEY` pega la clave **service_role** (Supabase → Project Settings → API Keys).
+> 1. En la línea `SUPABASE_KEY` pega la clave **SECRETA**: Supabase → Project Settings → API Keys →
+>    *Secret keys* (empieza por `sb_secret_`) o, en *Legacy API keys*, la `service_role`.
+>    ⚠️ **No** la `sb_publishable_` (esa es pública: Supabase rechaza las reservas con error 401/42501).
 > 2. 💾 Guardar.
 > 3. Ejecuta **`instalarActivador`** una vez (borra activadores viejos y deja el de cada 5 min).
 >    *(Esto reemplaza el Paso 4 de esta guía.)*
 > 4. Ejecuta **`diagnosticoRobot`**: todo debe salir ✅.
 > 5. Ejecuta **`procesarReservas`**: pasa al calendario las reservas de los últimos 21 días que falten.
+>
+> Si alguna vez corrió con una clave equivocada: corrige la clave, ejecuta **`reiniciarMemoria`** y luego
+> **`procesarReservas`** (vuelve a revisar todo sin duplicar).
 >
 > v2 ya **no depende de que el correo esté sin leer**: aunque abras los correos de Ayenda en el
 > celular, el robot los pasa igual. Si estuvo caído, recupera solo lo que faltó, **une** las reservas
@@ -87,6 +92,7 @@
  *   diagnosticoRobot  → revisa todo y dice qué falla (no guarda nada)
  *   procesarReservas  → pasa las reservas al calendario (la usa el activador)
  *   probarRobot       → muestra qué leería de los últimos correos, sin guardar
+ *   reiniciarMemoria  → si corrió con una clave mala: hace que revise todo otra vez
  *
  * v2: ya NO depende de que el correo esté "sin leer". Revisa los correos de
  * Ayenda de las últimas 3 semanas (con la etiqueta o sin ella) y recuerda
@@ -156,7 +162,26 @@ function claveFaltante() {
     Logger.log('❌ Falta pegar la clave de Supabase en la línea SUPABASE_KEY.');
     return true;
   }
+  if (claveEsPublica()) {
+    Logger.log('❌ Pegaste la clave PÚBLICA (publishable/anon). El robot necesita la clave SECRETA: ' +
+      'Supabase → Project Settings → API Keys → "Secret keys" (empieza por sb_secret_) o, en "Legacy API keys", la service_role.');
+    return true;
+  }
   return false;
+}
+function claveEsPublica() {
+  if (SUPABASE_KEY.indexOf('sb_publishable_') === 0) return true;
+  try {   // clave antigua tipo JWT: mirar el rol
+    const p = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(SUPABASE_KEY.split('.')[1])).getDataAsString());
+    return p.role === 'anon';
+  } catch (e) { return false; }
+}
+
+// Borra la memoria de "correos ya pasados" para que el robot los vuelva a revisar todos
+// (úsalo si el robot corrió con una clave mala). No duplica reservas.
+function reiniciarMemoria() {
+  PropertiesService.getScriptProperties().deleteProperty('procesados');
+  Logger.log('✅ Memoria borrada. Ahora ejecuta procesarReservas.');
 }
 
 // ================= 2. INSTALAR EL ACTIVADOR (una vez) =================
@@ -387,7 +412,8 @@ function guardarReserva(d, asunto) {
       if (completo || vacio(k, actual[k])) cambios[k] = d[k];
     });
     if (!Object.keys(cambios).length) return true;
-    return api('patch', 'reservations?external_ref=eq.' + ref, cambios) !== null;
+    const hecho = api('patch', 'reservations?external_ref=eq.' + ref, cambios);
+    return hecho !== null && hecho.length > 0;    // [] = no se guardó (permisos): se reintenta
   }
   // ¿Beto ya la metió a mano? (mismo apto, fechas que se cruzan y mismo primer nombre) → unirlas, no duplicar
   if (d.room_id && d.guest_name) {
@@ -397,7 +423,8 @@ function guardarReserva(d, asunto) {
     const mismas = manuales.filter(function (m) { return primerNombre(m.guest_name) === primerNombre(d.guest_name); });
     if (mismas.length === 1) {
       Logger.log('🔗 Unida con la reserva que ya estaba a mano: ' + mismas[0].guest_name);
-      return api('patch', 'reservations?id=eq.' + mismas[0].id, d) !== null;
+      const unida = api('patch', 'reservations?id=eq.' + mismas[0].id, d);
+      return unida !== null && unida.length > 0;
     }
   }
   if (!d.room_id) { d.room_id = 'sin-apto'; d.note = (d.note || '') + ' · ⚠️ apartamento no detectado'; }
