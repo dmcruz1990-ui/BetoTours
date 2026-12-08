@@ -1264,6 +1264,28 @@ const ReservationDetail: React.FC<{ r: Reservation; onEdit?: () => void; onClose
   );
 };
 
+// Reservas cuyo apartamento no está en la lista (ej. "201" en vez de "201b", vacío o "sin-apto").
+// Los calendarios no las pueden pintar en ninguna fila, así que se muestran aquí para asignarlas.
+const SinApartamento: React.FC<{ reservations: Reservation[]; onOpen: (r: Reservation) => void }> = ({ reservations, onOpen }) => {
+  const lista = reservations.filter(r => r.status !== 'cancelled' && !roomById(r.room_id || '') && !isBlock(r))
+    .sort((a, b) => a.check_in.localeCompare(b.check_in));
+  if (!lista.length) return null;
+  return (
+    <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 mb-4">
+      <p className="font-black text-amber-800 text-sm"><i className="fa-solid fa-triangle-exclamation mr-2"></i>{lista.length} reserva(s) sin apartamento asignado — no salen en el calendario</p>
+      <p className="text-xs text-amber-700 mb-2">Tócala → <b>Editar</b> → elige el apartamento → Guardar.</p>
+      <div className="flex flex-wrap gap-2">
+        {lista.map(r => (
+          <button key={r.id} onClick={() => onOpen(r)} className="text-left bg-white border border-amber-200 rounded-xl px-3 py-2 text-xs hover:bg-amber-100">
+            <b className="text-gray-800">{r.guest_name}</b> · {fmtDate(r.check_in)} → {fmtDate(r.check_out)}
+            <span className="block text-gray-500">{SOURCE_LABEL[r.source] || r.source} · llegó como “{r.room_name || r.room_id || 'sin apto'}”</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 const Dashboard: React.FC<{ onGoImport: () => void }> = ({ onGoImport }) => {
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1308,6 +1330,7 @@ const Dashboard: React.FC<{ onGoImport: () => void }> = ({ onGoImport }) => {
   return (
     <div className="space-y-6">
       {missing && <SetupBanner />}
+      <SinApartamento reservations={reservations} onOpen={r => setDetail(r)} />
 
       {/* Saludo */}
       <div className="flex items-end justify-between gap-3 flex-wrap">
@@ -2798,6 +2821,8 @@ const TimelineBoard: React.FC = () => {
           </div>
         );
       })())}
+
+      <SinApartamento reservations={reservations} onOpen={r => setDetail(r)} />
 
       {/* Tabla timeline */}
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-x-auto">

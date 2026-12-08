@@ -353,7 +353,7 @@
   // mapa { ref_id: is_available }. Vacío hasta que carguen los datos (se asume disponible).
   let availability = {};
   // El ref_id es el número del apartamento (301, 601...). Lo extraemos del nombre.
-  function refOf(stay){ const m = stay.name.match(/\d{3}/); return m ? m[0] : stay.name; }
+  function refOf(stay){ return stay.id || aptoIdDe(stay.name) || stay.name; }
 
   async function loadAvailability(){
     try{
@@ -462,7 +462,7 @@
           </div>
           <div class="amen">${s.amen.map(a=>`<span>${a}</span>`).join('')}</div>
           <div class="price"><span class="from">Desde </span><span class="amt">$${s.price}</span><span class="per"> / noche</span></div>
-          <button class="btn-book-page" onclick="solicitarReserva('${s.name.replace(/'/g,"")}')">
+          <button class="btn-book-page" onclick="solicitarReserva('${s.name.replace(/'/g,"")}','${s.id||''}')">
             <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg>
             SOLICITAR RESERVA
           </button>
@@ -488,12 +488,23 @@
   function toggleMenu(){ const m=document.querySelector('.menu'); m.style.display = m.style.display==='flex'?'none':'flex'; }
 
   // ===== SOLICITUD DE RESERVA -> Supabase (CRM) =====
-  let bkRoom = '';
+  let bkRoom = '', bkRoomId = '';
+  // Id del apartamento (el mismo que usan los calendarios del panel).
+  // Antes se sacaban 3 dígitos del nombre: "201 B" quedaba "201" y Casita/Finca quedaban vacías,
+  // y esas reservas no aparecían en ningún calendario.
+  function aptoIdDe(nombre){
+    const t = String(nombre || '');
+    if (/201\s*-?\s*b\b/i.test(t)) return '201b';
+    if (/pent\s*house/i.test(t)) return '601';
+    if (/casita/i.test(t)) return 'casita';
+    if (/finca/i.test(t)) return 'finca';
+    return (t.match(/\b\d{3}\b/) || [''])[0];
+  }
   const isoDay = d => d.toISOString().slice(0, 10);
   function $(id){ return document.getElementById(id); }
 
-  function solicitarReserva(name){
-    bkRoom = name;
+  function solicitarReserva(name, id){
+    bkRoom = name; bkRoomId = id || aptoIdDe(name);
     $('bkRoom').textContent = name;
     $('bkIn').value  = isoDay(new Date());
     $('bkOut').value = isoDay(new Date(Date.now() + 864e5));
@@ -511,7 +522,7 @@
     if(!phone){ msg.style.color = '#dc2626'; msg.textContent = 'Déjanos un celular para confirmarte.'; return; }
     if(!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ msg.style.color = '#dc2626'; msg.textContent = 'Escribe un correo válido: ahí te llega la confirmación.'; return; }
     if(!ci || !co || co <= ci){ msg.style.color = '#dc2626'; msg.textContent = 'Revisa las fechas (la salida debe ser después de la entrada).'; return; }
-    const room_id = (bkRoom.match(/\d{3}/) || [''])[0];
+    const room_id = bkRoomId || aptoIdDe(bkRoom);
     const btn = $('bkSubmit'); btn.disabled = true; btn.textContent = 'Enviando...';
     try{
       // Anti-overbooking: si ya hay una reserva CONFIRMADA que se cruza, no dejamos solicitar.
@@ -566,6 +577,7 @@
       const rows = await res.json();
       if(!Array.isArray(rows) || !rows.length) return;
       stays = rows.map(a => ({
+        id: a.id,
         name: a.name,
         cat: a.category || "Aparta Suite",
         guests: a.guests || 2,
