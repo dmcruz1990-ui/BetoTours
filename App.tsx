@@ -11,6 +11,25 @@ import { supabase } from './lib/supabase.ts';
 
 type View = 'home' | 'tours' | 'about' | 'contact' | 'blog' | 'admin';
 
+// Red de seguridad: si algo del panel falla, se muestra un aviso con el error en vez de una pantalla en blanco.
+class PanelSeguro extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {
+  declare props: Readonly<{ children: React.ReactNode }>;
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  componentDidCatch(error: Error) { console.error('Error en el panel:', error); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="max-w-xl mx-auto my-24 p-6 bg-red-50 border border-red-200 rounded-2xl text-center">
+        <p className="text-lg font-bold text-red-700 mb-2">El panel tuvo un problema al mostrar los datos</p>
+        <p className="text-sm text-gray-600 mb-4">Toma una captura de este mensaje y envíasela a Diego.</p>
+        <pre className="text-xs text-left bg-white border rounded-lg p-3 overflow-auto mb-4">{String(this.state.error?.message || this.state.error)}</pre>
+        <button onClick={() => location.reload()} className="px-5 py-2.5 bg-red-600 text-white rounded-xl font-bold">Recargar</button>
+      </div>
+    );
+  }
+}
+
 // Routing: acepta tanto /#/admin como /admin (Netlify redirige el path a index.html)
 const VALID_VIEWS = ['blog', 'admin', 'tours', 'about', 'contact'];
 const viewFromHash = (): View => {
@@ -227,7 +246,7 @@ const App: React.FC = () => {
       <main className="pt-20">
         {currentView === 'home' && renderHome()}
         {currentView === 'blog' && <Blog language={language} />}
-        {currentView === 'admin' && <AdminPanel language={language} />}
+        {currentView === 'admin' && <PanelSeguro><AdminPanel language={language} /></PanelSeguro>}
         {currentView === 'tours' && (
           <div className="py-12 max-w-7xl mx-auto px-4">
             <h1 className="text-4xl font-black mb-10">{translations.catalogTitle}</h1>
