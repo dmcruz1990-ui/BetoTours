@@ -638,11 +638,22 @@ const rangesOverlap = (aIn: string, aOut: string, bIn: string, bOut: string) => 
 const freeRoomsInRange = (reservations: Reservation[], ci: string, co: string): Room[] =>
   ROOMS.filter(room => !reservations.some(r => r.room_id === room.id && rangesOverlap(ci, co, r.check_in, r.check_out)));
 
-const STATUS_META: Record<ReservationStatus, { label: string; chip: string; dot: string; cell: string }> = {
+type StatusMeta = { label: string; chip: string; dot: string; cell: string };
+const STATUS_BASE: Record<ReservationStatus, StatusMeta> = {
   pending:   { label: 'Pendiente',  chip: 'text-amber-700 bg-amber-50 border-amber-200', dot: 'bg-amber-500', cell: 'bg-amber-400 text-white hover:bg-amber-500' },
   confirmed: { label: 'Confirmada', chip: 'text-green-700 bg-green-50 border-green-200', dot: 'bg-green-500', cell: 'bg-red-500 text-white hover:bg-red-600' },
   cancelled: { label: 'Cancelada',  chip: 'text-gray-400 bg-gray-100 border-gray-200',  dot: 'bg-gray-400', cell: '' },
 };
+// Cualquier estado raro (vacío, "Confirmada", "CONFIRMED"...) se interpreta en vez de tumbar el panel.
+const estadoDe = (s: unknown): ReservationStatus => {
+  const t = String(s ?? '').toLowerCase();
+  if (/cancel/.test(t)) return 'cancelled';
+  if (/confirm/.test(t)) return 'confirmed';
+  return 'pending';
+};
+const STATUS_META = new Proxy(STATUS_BASE, {
+  get: (t, k) => t[estadoDe(typeof k === 'symbol' ? '' : k)],
+}) as Record<ReservationStatus, StatusMeta>;
 const SOURCE_LABEL: Record<string, string> = { web: 'Web', whatsapp: 'WhatsApp', ayenda: 'Ayenda', externo: 'Externo', manual: 'Manual' };
 
 // ¿El error de Supabase indica que falta la tabla reservations?
