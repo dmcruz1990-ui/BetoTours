@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { supabase, BlogPost, AvailabilityItem, Reservation, ReservationStatus, Apartment, IS_PASSWORD_RECOVERY, AUTH_LINK_ERROR } from '../lib/supabase';
 import type { Session } from '@supabase/supabase-js';
+import LoggroSombra from './LoggroSombra';
 
 interface AdminPanelProps {
   language: 'es' | 'en';
@@ -13,7 +14,7 @@ const slugify = (s: string) =>
 const AdminPanel: React.FC<AdminPanelProps> = ({ language }) => {
   const [session, setSession] = useState<Session | null>(null);
   const [checking, setChecking] = useState(true);
-  const [tab, setTab] = useState<'inicio' | 'reservas' | 'board' | 'rooms' | 'apartments' | 'cotizador' | 'avail' | 'conta' | 'checkins' | 'guia' | 'blog'>('inicio');
+  const [tab, setTab] = useState<'inicio' | 'reservas' | 'board' | 'rooms' | 'apartments' | 'cotizador' | 'avail' | 'conta' | 'checkins' | 'guia' | 'blog' | 'loggro'>('inicio');
 
   // Login real (Supabase Auth)
   const [email, setEmail] = useState('');
@@ -208,10 +209,13 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ language }) => {
         <button onClick={() => setTab('blog')} className={`px-4 md:px-5 py-2.5 rounded-full font-bold text-sm transition whitespace-nowrap flex-shrink-0 ${tab ==='blog' ? 'bg-green-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
           <i className="fa-solid fa-newspaper mr-2"></i>Blog
         </button>
+        <button onClick={() => setTab('loggro')} className={`px-4 md:px-5 py-2.5 rounded-full font-bold text-sm transition whitespace-nowrap flex-shrink-0 ${tab ==='loggro' ? 'bg-green-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+          <i className="fa-solid fa-flask mr-2"></i>Loggro (prueba)
+        </button>
       </div>
       </div>
 
-      {tab === 'inicio' ? <Dashboard onGoImport={() => setTab('reservas')} /> : tab === 'reservas' ? <ReservationsManager /> : tab === 'board' ? <TimelineBoard /> : tab === 'rooms' ? <RoomsCalendar /> : tab === 'apartments' ? <ApartmentsManager /> : tab === 'cotizador' ? <Cotizador /> : tab === 'avail' ? <AvailabilityManager /> : tab === 'conta' ? <Contabilidad /> : tab === 'checkins' ? <Checkins /> : tab === 'guia' ? <GuestGuide /> : <BlogManager />}
+      {tab === 'inicio' ? <Dashboard onGoImport={() => setTab('reservas')} /> : tab === 'reservas' ? <ReservationsManager /> : tab === 'board' ? <TimelineBoard /> : tab === 'rooms' ? <RoomsCalendar /> : tab === 'apartments' ? <ApartmentsManager /> : tab === 'cotizador' ? <Cotizador /> : tab === 'avail' ? <AvailabilityManager /> : tab === 'conta' ? <Contabilidad /> : tab === 'checkins' ? <Checkins /> : tab === 'guia' ? <GuestGuide /> : tab === 'loggro' ? <LoggroSombra /> : <BlogManager />}
     </div>
   );
 };
